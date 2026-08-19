@@ -3,3 +3,16 @@
 /target/
 
 .DS_Store
+
+# librclone is built from the Go side and copied in beside the crate that
+# links it — ~80MB of build output, regenerated rather than committed. See
+# safecrypt-sync/README.md.
+/librclone-proto/target
+/librclone-proto/librclone.dylib
+/librclone-proto/librclone.h
+/safecrypt-sync/target
+/safecrypt-sync/*/target
+/safecrypt-sync/sync-core/librclone.dylib
+/safecrypt-sync/sync-core/librclone.h
+/safecrypt-sync/sync-core/rclone.dll
+/safecrypt-sync/sync-core/rclone.lib
