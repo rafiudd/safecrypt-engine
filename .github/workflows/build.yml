@@ -1,0 +1,118 @@
+name: Build engine
+
+# The engine used to be built only as a step inside each GUI's pipeline, which
+# meant nothing checked that it still compiled for the other platform. That is
+# how the two copies drifted: a change made on macOS could break the Windows
+# build and nobody would know until someone opened that repo.
+#
+# Every push builds both. A change that only compiles on the machine it was
+# written on fails here instead of months later.
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Don't cancel the other platforms when one fails - which one broke, and
+      # whether it broke alone, is the question this workflow exists to answer.
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Apple silicon)
+            os: macos-latest
+            features: nfs-mount
+            artifact: SafeCrypt-macos-arm64
+          - name: macOS (Intel)
+            os: macos-13
+            features: nfs-mount
+            artifact: SafeCrypt-macos-x86_64
+          - name: Windows
+            os: windows-latest
+            features: dokan-mount
+            artifact: SafeCrypt-windows-x86_64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
+
+      # aws-lc-rs's FIPS build is not pure Rust: it shells out to CMake and Go,
+      # and uses NASM for the assembly and libclang for bindgen on Windows.
+      # Missing any of them fails deep inside a build script with an error that
+      # does not name the tool.
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake go ninja
+
+      - name: Install build tools (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          # Go and Perl ship on windows-latest already.
+          choco install -y nasm cmake ninja llvm
+          echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          echo "C:\Program Files\CMake\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          echo "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build
+        run: cargo build --release --features ${{ matrix.features }} --bin SafeCrypt
+
+      # The library tests cover the vault format itself - headers, chunking,
+      # filename and path encryption, key wrapping - and are platform-neutral,
+      # so a format regression fails on all three rather than none.
+      - name: Test
+        run: cargo test --release --lib
+
+      # aws-lc's FIPS build produces a dynamic libcrypto and links it as
+      # @rpath/... without emitting an LC_RPATH, so the binary cannot start
+      # until the dylib sits beside it. .cargo/config.toml supplies the rpath;
+      # this supplies the file.
+      - name: Stage crypto library (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          DYLIB=$(find target/release/build -name 'libaws_lc_fips*crypto.dylib' | head -1)
+          test -n "$DYLIB" || { echo "::error::no aws-lc FIPS dylib produced"; exit 1; }
+          cp "$DYLIB" target/release/
+
+      - name: Stage Dokan redistributable (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Copy-Item vendor\dokan-redist\dokan2.dll target\release\ -ErrorAction SilentlyContinue
+
+      # Proves the binary starts and can find its crypto library. A build that
+      # links but cannot run is the failure this catches, and it is invisible
+      # to cargo.
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: ./target/release/SafeCrypt doctor
+
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\target\release\SafeCrypt.exe doctor
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-${{ github.run_number }}
+          path: |
+            target/release/SafeCrypt
+            target/release/SafeCrypt.exe
+            target/release/libaws_lc_fips*.dylib
+            target/release/dokan2.dll
+          if-no-files-found: error
