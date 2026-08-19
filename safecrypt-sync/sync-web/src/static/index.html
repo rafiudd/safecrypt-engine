@@ -1,0 +1,150 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>safecrypt-sync POC</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 20px; color: #1a1a1a; }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  p.sub { color: #666; margin-top: 0; font-size: 13px; }
+  fieldset { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+  input[type=text], select { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; box-sizing: border-box; }
+  .radio-row { display: flex; gap: 16px; }
+  .radio-row label { display: flex; align-items: center; gap: 6px; font-weight: 400; margin: 0; }
+  button { background: #1a1a1a; color: white; border: none; padding: 10px 18px; border-radius: 6px; font-size: 14px; cursor: pointer; margin-top: 16px; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #progress-wrap { height: 8px; background: #eee; border-radius: 4px; overflow: hidden; margin: 12px 0; display: none; }
+  #progress-bar { height: 100%; width: 0%; background: #2563eb; transition: width 200ms; }
+  #status { font-size: 13px; font-weight: 600; margin: 8px 0; min-height: 18px; }
+  #log { background: #0e1020; color: #dce1f0; font-family: ui-monospace, "SF Mono", monospace; font-size: 12px; padding: 12px; border-radius: 8px; height: 220px; overflow-y: auto; white-space: pre-wrap; }
+  .ev-error { color: #e98b7a; }
+  .ev-success { color: #7fd8a6; }
+</style>
+</head>
+<body>
+  <h1>safecrypt-sync — POC</h1>
+  <p class="sub">Spawns <code>sync-cli</code> as a subprocess and streams its JSONL stdout. Local dev harness, not a real UI.</p>
+
+  <fieldset>
+    <label for="local">Local path</label>
+    <input type="text" id="local" placeholder="/absolute/path/to/folder">
+
+    <label for="remote">Remote</label>
+    <select id="remote"><option>loading…</option></select>
+
+    <label for="remotePath">Remote subpath</label>
+    <input type="text" id="remotePath" placeholder="backups/my-vault" value="poc-test">
+
+    <label>Direction</label>
+    <div class="radio-row">
+      <label><input type="radio" name="dir" value="backup" checked> Backup (local → remote)</label>
+      <label><input type="radio" name="dir" value="restore"> Restore (remote → local)</label>
+    </div>
+
+    <button id="start">Start</button>
+  </fieldset>
+
+  <div id="status"></div>
+  <div id="progress-wrap"><div id="progress-bar"></div></div>
+  <div id="log"></div>
+
+<script>
+async function loadRemotes() {
+  const sel = document.getElementById('remote');
+  try {
+    const res = await fetch('/api/remotes');
+    const data = await res.json();
+    sel.innerHTML = '';
+    if (!data.remotes || data.remotes.length === 0) {
+      sel.innerHTML = '<option value="">(no remotes configured)</option>';
+      return;
+    }
+    for (const r of data.remotes) {
+      const opt = document.createElement('option');
+      opt.value = r; opt.textContent = r;
+      sel.appendChild(opt);
+    }
+  } catch (e) {
+    sel.innerHTML = '<option value="">failed to load remotes</option>';
+  }
+}
+loadRemotes();
+
+const logEl = document.getElementById('log');
+const statusEl = document.getElementById('status');
+const progressWrap = document.getElementById('progress-wrap');
+const progressBar = document.getElementById('progress-bar');
+const startBtn = document.getElementById('start');
+
+function appendLog(line, cls) {
+  const div = document.createElement('div');
+  if (cls) div.className = cls;
+  div.textContent = line;
+  logEl.appendChild(div);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function classFor(event) {
+  if (event.event === 'error') return 'ev-error';
+  if (event.event === 'completed' && event.success) return 'ev-success';
+  return '';
+}
+
+async function poll(jobId) {
+  let since = 0;
+  for (;;) {
+    const res = await fetch(`/api/transfer?id=${jobId}&since=${since}`);
+    const data = await res.json();
+    if (data.error) { appendLog('poll error: ' + data.error, 'ev-error'); break; }
+    for (const ev of data.events) {
+      appendLog(JSON.stringify(ev), classFor(ev));
+      if (ev.event === 'progress' && ev.bytes_total > 0) {
+        progressWrap.style.display = 'block';
+        progressBar.style.width = Math.min(100, (ev.bytes_done / ev.bytes_total) * 100) + '%';
+      }
+      if (ev.event === 'completed') {
+        statusEl.textContent = ev.success ? 'done' : 'job failed';
+        progressBar.style.width = '100%';
+      }
+      if (ev.event === 'error') {
+        statusEl.textContent = 'error';
+      }
+    }
+    since = data.next;
+    if (data.done) break;
+    await new Promise(r => setTimeout(r, 400));
+  }
+  startBtn.disabled = false;
+}
+
+startBtn.addEventListener('click', async () => {
+  const local = document.getElementById('local').value.trim();
+  const remote = document.getElementById('remote').value;
+  const remotePath = document.getElementById('remotePath').value.trim();
+  const dir = document.querySelector('input[name=dir]:checked').value;
+
+  if (!local || !remote) { statusEl.textContent = 'fill in local path and pick a remote'; return; }
+
+  const remoteFs = `${remote}:${remotePath}`;
+  const src = dir === 'backup' ? local : remoteFs;
+  const dst = dir === 'backup' ? remoteFs : local;
+
+  logEl.innerHTML = '';
+  statusEl.textContent = 'running…';
+  progressWrap.style.display = 'none';
+  progressBar.style.width = '0%';
+  startBtn.disabled = true;
+
+  const res = await fetch('/api/transfer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ src, dst }),
+  });
+  const data = await res.json();
+  if (data.error) { statusEl.textContent = 'failed to start: ' + data.error; startBtn.disabled = false; return; }
+  poll(data.job_id);
+});
+</script>
+</body>
+</html>
