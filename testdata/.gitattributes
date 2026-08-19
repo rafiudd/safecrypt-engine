@@ -1,0 +1,5 @@
+# Binary test fixtures — never apply line-ending conversion. This repo has
+# core.autocrlf=true, which would rewrite LF bytes inside these files on
+# checkout and change their contents (and, for anything the tests
+# byte-compare, their meaning).
+*.pdf binary

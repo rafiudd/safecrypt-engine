@@ -1,0 +1,176 @@
+[package]
+name = "ncryptor-sample"
+version = "0.1.0"
+edition = "2021"
+authors = ["Datalocker Inc."]
+
+[package.metadata.wix]
+eula = false
+
+[lib]
+name = "ncryptor_sample"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ncryptor-sample"
+path = "src/main.rs"
+
+[[bin]]
+name = "auth-broker"
+path = "src/bin/auth_broker.rs"
+
+[[bin]]
+name = "safecrypt-cli"
+path = "src/bin/safecrypt_cli.rs"
+
+[[bin]]
+name = "vault-mount"
+path = "src/bin/vault_mount.rs"
+# NOTE: no required-features - the mount interceptor is selected by cfg in
+# the source (dokan on Windows, macFUSE on macOS), so the same target
+# builds on both. Dokan is a whole separate kernel-driver interceptor from CBFS and only
+# vault_mount.rs touches its crate — gate it out of default/minimal
+# ("vaults deployment") builds. `cargo build --release --features dokan-mount`
+# to build this binary; a plain `cargo build --release` skips it.
+
+[[bin]]
+# The shipping mount engine — Dokan-backed (same source as vault-mount,
+# kept as its own named target so this and the dev/test binary can
+# evolve independently later without renaming either). This is the
+# product's actual core engine binary: `SafeCryptUI` (the ncryptor-lite
+# GUI) spawns it to mount/create vaults (see
+# ncryptor-lite/src/services/drive_mount.rs), and it's what will drive
+# file-activity monitoring and SafeConsole network traffic once
+# file_monitor is wired into its Dokan callbacks (see vault_mount.rs's
+# NOTE on that). Named SafeCrypt.exe — not vault-mount.exe — since this
+# is the product's core exe, not an internal implementation detail.
+# CBFS's equivalent shipping identity (vault-mount-cbfs.exe) is
+# secondary now that the MSI installer only bundles Dokan.
+name = "SafeCrypt"
+path = "src/bin/vault_mount.rs"
+
+[features]
+# See the required-features note on the vault-mount [[bin]] above.
+dokan-mount = ["dep:dokan", "dep:dokan-sys"]
+# macOS mount engine. NFS-backed (CBFS Connect's NFS server) rather than
+# FUSE: the NFS client is built into macOS, so mounting needs no kernel
+# extension, no Reduced Security and no reboot.
+nfs-mount = []
+
+[dependencies]
+aes = "0.8"
+aes-siv = "0.7"
+base64 = "0.22"
+ctr = "0.9"
+data-encoding = "2"
+hmac = "0.12"
+jsonwebtoken = "9"
+rand = "0.8"
+scrypt = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+hex = "0.4"
+cipher = { version = "0.4", features = ["alloc"] }
+aes-kw = "0.2"
+aws-lc-rs = { version = "1", default-features = false, features = ["fips"] }
+svix-ksuid = "0.8"
+rpassword = "7"
+ureq = { version = "2", features = ["json", "tls", "native-tls"] }
+dirs-next = "2"
+# Used by cross-platform code (server_info.rs, vault_mount_cli.rs), so it
+# cannot live in the cfg(windows) table as it did before.
+chrono = "0.4"
+# Clean-unmount signal handling on both platforms (see vault_mount.rs).
+ctrlc = "3"
+# SafeConsole device registration (src/safeconsole/csr.rs) needs a CSR/
+# keypair backend — reuses the aws-lc-rs already pulled in for GCM/PQC
+# instead of adding `ring` as a second, redundant crypto stack.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+# mTLS for authenticated SafeConsole calls post-registration
+# (src/safeconsole/status.rs) — native-tls (Windows Schannel) rather than
+# ureq's default rustls backend, matching the real `safeconsole-sdk`
+# crate's own reasoning: rustls/ring hard-rejects RSA keys under 2048
+# bits, and Schannel doesn't, so it stays compatible with any
+# legacy-generation device key SafeConsole might hand back.
+native-tls = "0.2"
+# Password-recovery-code upload (src/safeconsole/recovery.rs) — RSA
+# public-key encryption of the AES key wrapping the vault password, and
+# parsing the recovery module's own X.509 certificate to get that RSA
+# key out of it. Same crates the real `safeconsole-sdk` Rust crate uses
+# for the equivalent job.
+rsa = "0.9"
+x509-cert = "0.2"
+ecb = "0.1"
+# File-activity event log upload (src/safeconsole/log_upload.rs) —
+# AES-128-CBC, matching the logging module's encryption scheme.
+cbc = "0.1"
+# Local TOTP QR code rendering (vault_mount_cli.rs's qr-code subcommand) —
+# generates the otpauth:// QR entirely offline instead of the old MFC UI's
+# approach of loading it from a third-party charting web service (dead
+# since Google shut down chart.googleapis.com, and a bad idea even when it
+# worked — it sent the TOTP secret out over the network to render an
+# image). Only the matrix-encoding half (the actual QR algorithm, not
+# something to hand-roll) — PNG bytes are written directly in
+# vault_mount_cli.rs instead of pulling in the `image`/`png` crates, whose
+# larger dependency graph (flate2/miniz_oxide/etc.) was enough to shift
+# Cargo's fingerprint for the unrelated aws-lc-fips-sys build script and
+# force it to rebuild from scratch — which needs Go, not installed here.
+qrcode = { version = "0.14", default-features = false }
+# Structured logging with a level that can be flipped at runtime from
+# the UI's "Enable Debug Logs" toggle (read out of the registry - see
+# logging.rs). Same stack PortBlockerService uses, for the same reason:
+# a per-target EnvFilter means SafeConsole HTTP traffic can be turned up
+# to DEBUG without drowning the log in everything else.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+
+# macOS vault-registry store (src/safeconsole/vault_registry_macos.rs) -
+# the same vaults.plist the macOS UI reads through SCVaultRegistry.
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
+# Native NFSv3 server for the macOS mount (src/nfs_fs.rs). Pure Rust - no
+# CBFS, no licensed SDK, no runtime library to redistribute. macOS ships an
+# NFS client in the base system, so a vault mounts with no kernel extension.
+nfsserve = "0.11"
+async-trait = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# Keychain-backed secret storage (src/safeconsole/keychain.rs) - the macOS
+# counterpart of DPAPI on Windows: OS-managed encryption at rest, tied to
+# this login, so a copied file is no more useful than a copied hive.
+# The keychain is reached through the C API rather than a safe wrapper: which
+# of the two keychains a call targets is chosen per-query with
+# kSecUseDataProtectionKeychain, and the wrapper neither exposes that nor
+# lets a caller be sure a query is scoped to one keychain.
+security-framework-sys = "2"
+core-foundation = "0.9"
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+dokan = { version = "0.3", optional = true }
+dokan-sys = { version = "0.3", optional = true }
+widestring = "0.4"
+winapi = { version = "0.3", features = ["winnt", "fileapi", "winerror", "sddl", "winbase", "securitybaseapi", "dpapi", "wincrypt", "synchapi", "handleapi"] }
+# SafeConsole registration's `machineID` field (src/safeconsole/device_info.rs)
+# — the real, live `@dlsecure/safeconsole-sdk` reads this from
+# `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` via `node-machine-id`'s
+# `{original: true}` mode (no hashing); this is the same registry value.
+winreg = "0.52"
+
+[dev-dependencies]
+tempfile = "3"
+
+# Size-optimized release build for the mount/CLI binaries — these ship
+# standalone (no GUI), so link-time size matters more than incremental
+# compile time. `panic = "abort"` drops unwind-table codegen; safe here
+# since none of these binaries catch panics (a panic already means
+# "exit the process"), it just means a panic aborts instead of unwinding.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

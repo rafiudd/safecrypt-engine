@@ -1,0 +1,36 @@
+{
+  "_comment": "SHA-256 hashes of the vendored Dokan redistributable files, generated from DokanLibrary-2.3.1 (see README.md for provenance). Two uses: (1) quickly confirm the files in this folder haven't drifted/been tampered with since vendoring, by re-hashing and diffing against this file; (2) when upgrading Dokan, hash the new release's files and diff against this manifest to see exactly what changed before re-vendoring. Not currently consulted at runtime by doctor/install_dokan_driver.ps1 - those only check file *existence*, not that the installed copy matches this exact version. Wiring in a hash check there is a reasonable future improvement if a version mismatch ever actually causes a real problem.",
+  "source_version": "DokanLibrary-2.3.1",
+  "generated": "2026-08-11",
+  "algorithm": "SHA-256",
+  "files": {
+    "dokan2.dll": {
+      "size": 559728,
+      "sha256": "75600ABA867ACBDFDB85FCD142B524DA769BDC611B855A760AEB0C6E2EAAE17A"
+    },
+    "dokanctl.exe": {
+      "size": 152688,
+      "sha256": "8ECE130E7C1B5815A9E9F88A147D775723E2DFF2F9E99D30F2EC236909FCE1EC"
+    },
+    "license.lgpl.txt": {
+      "size": 7804,
+      "sha256": "319917F5CCD09878DB6F67C9A77DEE846055644CA49EB535628B9E020A87261E"
+    },
+    "license.mit.txt": {
+      "size": 1200,
+      "sha256": "09BC2D7E3B0CF3F5BE8EC0EB8E3955A257BDA021C8E6CA3FC4523BA4258569D5"
+    },
+    "driver/dokan.inf": {
+      "size": 664,
+      "sha256": "3E85296EB429668E75E446534CD0C2E60D382DA0919A9FFD4167D145545DFC08"
+    },
+    "driver/dokan2.cat": {
+      "size": 12386,
+      "sha256": "46713AF45F9E488824FCA472D58079CD172F5DF73B3E5802DD8E18CB2B343537"
+    },
+    "driver/dokan2.sys": {
+      "size": 398496,
+      "sha256": "9549A20E63C22A2B068E635600B65F6B55D8BE5122A6623997B1274A1A1F6235"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+# aws-lc-rs's FIPS build produces a *dynamic* libcrypto on macOS and links it
+# as @rpath/..., but its build script emits no LC_RPATH, so the binary can't
+# find it at runtime ("no LC_RPATH's found").
+#
+# Ship the dylib next to the executable and point the loader at it, which is
+# the same model the Windows build already uses for the redistributed aws-lc
+# DLL (see skycrypt-win commit 9ade095, which ships its license text too).
+# @loader_path keeps this working inside an .app bundle as well.
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-arg=-Wl,-rpath,@loader_path", "-C", "link-arg=-Wl,-rpath,@executable_path"]
+
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-Wl,-rpath,@loader_path", "-C", "link-arg=-Wl,-rpath,@executable_path"]

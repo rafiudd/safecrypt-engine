@@ -1,0 +1,5 @@
+# Build output. The aws-lc FIPS build makes this large and it is entirely
+# reproducible from source.
+/target/
+
+.DS_Store
