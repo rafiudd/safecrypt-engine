@@ -1,0 +1,145 @@
+name: Build sync crates
+
+# Separate from build.yml because this needs things the engine does not: a Go
+# toolchain, and a checkout of the rclone fork that librclone is built from.
+# Keeping them apart means a librclone problem cannot make the engine look
+# broken, and the engine build stays fast.
+#
+# sync-tauri is deliberately not built. It pulls the whole Tauri toolchain in
+# with it and the desktop shell is not wanted yet.
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # The fork librclone is built from - an rclone fork with a librclone/
+  # directory that links every backend into one C-ABI shared library.
+  SAFESYNC_REPO: dlsafelabs/safesync
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS only for now. The POC was built and proven here, and Go's
+          # c-shared build on Windows produces a DLL without the import library
+          # an MSVC link needs - that is unsolved rather than merely untried,
+          # so a Windows job would be red for a reason nobody could act on.
+          - name: macOS (Apple silicon)
+            os: macos-latest
+            goarch: arm64
+          - name: macOS (Intel)
+            os: macos-13
+            goarch: amd64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # librclone comes from a private repository. Without a token this job
+      # says so and stops, rather than failing on a checkout error that looks
+      # like the code is broken.
+      - name: Check for the safesync token
+        id: token
+        run: |
+          if [ -n "${{ secrets.SAFESYNC_TOKEN }}" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::SAFESYNC_TOKEN is not set, so librclone cannot be built and the sync crates were not compiled. Add a repo secret with read access to ${SAFESYNC_REPO}."
+          fi
+
+      - name: Check out safesync (for librclone)
+        if: steps.token.outputs.present == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SAFESYNC_REPO }}
+          token: ${{ secrets.SAFESYNC_TOKEN }}
+          path: safesync
+
+      - uses: actions/setup-go@v5
+        if: steps.token.outputs.present == 'true'
+        with:
+          go-version-file: safesync/go.mod
+          cache-dependency-path: safesync/go.sum
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.token.outputs.present == 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.token.outputs.present == 'true'
+        with:
+          key: sync-${{ matrix.os }}
+          workspaces: |
+            safecrypt-sync/sync-core
+            safecrypt-sync/sync-cli
+            safecrypt-sync/sync-web
+
+      # GOARCH is set explicitly: the Go toolchain can default to amd64 even on
+      # Apple silicon, and a dylib built for the wrong architecture links
+      # against nothing and fails with an error that does not mention
+      # architecture at all.
+      - name: Build librclone
+        if: steps.token.outputs.present == 'true'
+        working-directory: safesync
+        env:
+          GOARCH: ${{ matrix.goarch }}
+          GOOS: darwin
+          CGO_ENABLED: 1
+        run: |
+          go build --buildmode=c-shared \
+            -o "${GITHUB_WORKSPACE}/safecrypt-sync/sync-core/librclone.dylib" \
+            github.com/dlsafelabs/safesync/librclone
+          ls -lh "${GITHUB_WORKSPACE}/safecrypt-sync/sync-core/librclone.dylib"
+
+      # Go tags the dylib with a bare install name, which makes dyld ignore
+      # LC_RPATH - so a binary linked against it runs under `cargo run` (cargo
+      # injects DYLD_LIBRARY_PATH) and fails when invoked directly. Re-tagging
+      # it once fixes direct invocation for good. See safecrypt-sync/README.md.
+      - name: Fix the dylib install name
+        if: steps.token.outputs.present == 'true'
+        run: |
+          install_name_tool -id "@rpath/librclone.dylib" safecrypt-sync/sync-core/librclone.dylib
+          otool -D safecrypt-sync/sync-core/librclone.dylib
+
+      # Built from inside each crate: nothing ties these to a workspace, and
+      # cargo run from the repository root walks up and builds the engine
+      # instead, silently.
+      - name: Build sync-core
+        if: steps.token.outputs.present == 'true'
+        working-directory: safecrypt-sync/sync-core
+        run: cargo build --release
+
+      - name: Build sync-cli
+        if: steps.token.outputs.present == 'true'
+        working-directory: safecrypt-sync/sync-cli
+        run: cargo build --release
+
+      - name: Build sync-web
+        if: steps.token.outputs.present == 'true'
+        working-directory: safecrypt-sync/sync-web
+        run: cargo build --release
+
+      # Invoked directly, not through cargo run - that is the case the install
+      # name fix exists for, and the one that would otherwise fail in the field.
+      - name: Smoke test
+        if: steps.token.outputs.present == 'true'
+        working-directory: safecrypt-sync/sync-cli
+        run: ./target/release/sync-cli remotes list
+
+      - name: Upload
+        if: steps.token.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sync-cli-${{ matrix.goarch }}-${{ github.run_number }}
+          path: |
+            safecrypt-sync/sync-cli/target/release/sync-cli
+            safecrypt-sync/sync-core/librclone.dylib
+          if-no-files-found: error
