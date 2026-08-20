@@ -15,6 +15,21 @@ FAIL=0
 pass() { PASS=$((PASS + 1)); echo "  ok  - $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL  - $1"; }
 
+echo "== preflight =="
+MISSING=0
+for tool in cargo jq; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    pass "$tool is on PATH"
+  else
+    fail "$tool is on PATH"
+    MISSING=1
+  fi
+done
+if [ "$MISSING" -eq 1 ]; then
+  echo "Required tool(s) missing — aborting before running anything that would just cascade into confusing failures."
+  exit 1
+fi
+
 echo "== build =="
 if cargo build --quiet 2>/tmp/sync_cli_build.log; then
   pass "cargo build"
