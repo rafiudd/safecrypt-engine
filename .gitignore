@@ -16,3 +16,7 @@
 /safecrypt-sync/sync-core/librclone.h
 /safecrypt-sync/sync-core/rclone.dll
 /safecrypt-sync/sync-core/rclone.lib
+
+# tauri-build regenerates the capability/ACL JSON schemas here on every
+# build — reproducible from tauri.conf.json + capabilities/, not source.
+/safecrypt-sync/sync-tauri/gen/
