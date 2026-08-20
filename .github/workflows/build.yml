@@ -97,17 +97,28 @@ jobs:
         shell: powershell
         run: Copy-Item vendor\dokan-redist\dokan2.dll target\release\ -ErrorAction SilentlyContinue
 
-      # Proves the binary starts and can find its crypto library. A build that
-      # links but cannot run is the failure this catches, and it is invisible
-      # to cargo.
+      # Proves the binary starts and can load its crypto library - the failure
+      # cargo cannot see, because aws-lc's FIPS build links libcrypto as
+      # @rpath/... with no LC_RPATH and the binary only dies when run.
+      #
+      # Deliberately not `doctor`. Doctor reports on the machine it is run on -
+      # the NFS client, the keychain, stale mounts - and a runner is not a
+      # machine anyone cares about the state of. It also cost a two-hour job
+      # once, waiting on a keychain dialog nobody was there to answer.
+      #
+      # qr-code renders a barcode offline: real work, no machine state, exits 0.
       - name: Smoke test (macOS)
         if: runner.os == 'macOS'
-        run: ./target/release/SafeCrypt doctor
+        run: |
+          ./target/release/SafeCrypt qr-code --data=ci-smoke-test --output=/tmp/qr.png
+          test -s /tmp/qr.png
 
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
         shell: powershell
-        run: .\target\release\SafeCrypt.exe doctor
+        run: |
+          .\target\release\SafeCrypt.exe qr-code --data=ci-smoke-test --output=$env:RUNNER_TEMP\qr.png
+          if (-not (Test-Path $env:RUNNER_TEMP\qr.png)) { exit 1 }
 
       - name: Upload
         uses: actions/upload-artifact@v4
