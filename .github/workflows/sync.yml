@@ -140,8 +140,8 @@ jobs:
       - name: Smoke test
         if: steps.token.outputs.present == 'true'
         timeout-minutes: 2
-        working-directory: safecrypt-sync/sync-cli
-        run: ./target/release/sync-cli remotes list
+        working-directory: safecrypt-sync
+        run: ./smoke_test.sh
 
       - name: Upload
         if: steps.token.outputs.present == 'true'
