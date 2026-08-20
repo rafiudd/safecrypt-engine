@@ -15,6 +15,10 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -109,6 +113,7 @@ jobs:
       # qr-code renders a barcode offline: real work, no machine state, exits 0.
       - name: Smoke test (macOS)
         if: runner.os == 'macOS'
+        timeout-minutes: 2
         run: |
           ./target/release/SafeCrypt qr-code --data=ci-smoke-test --output=/tmp/qr.png
           test -s /tmp/qr.png
@@ -116,6 +121,7 @@ jobs:
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
         shell: powershell
+        timeout-minutes: 2
         run: |
           .\target\release\SafeCrypt.exe qr-code --data=ci-smoke-test --output=$env:RUNNER_TEMP\qr.png
           if (-not (Test-Path $env:RUNNER_TEMP\qr.png)) { exit 1 }

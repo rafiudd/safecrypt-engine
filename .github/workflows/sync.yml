@@ -15,6 +15,10 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   # The fork librclone is built from - an rclone fork with a librclone/
@@ -27,7 +31,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A hang should cost minutes, not hours. doctor once waited on a
     # keychain dialog for 1h56m on a runner before the job was cancelled.
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +95,7 @@ jobs:
       # architecture at all.
       - name: Build librclone
         if: steps.token.outputs.present == 'true'
+        timeout-minutes: 20
         working-directory: safesync
         env:
           GOARCH: ${{ matrix.goarch }}
@@ -134,6 +139,7 @@ jobs:
       # name fix exists for, and the one that would otherwise fail in the field.
       - name: Smoke test
         if: steps.token.outputs.present == 'true'
+        timeout-minutes: 2
         working-directory: safecrypt-sync/sync-cli
         run: ./target/release/sync-cli remotes list
 
