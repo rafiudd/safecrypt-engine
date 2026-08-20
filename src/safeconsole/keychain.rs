@@ -57,6 +57,8 @@ use security_framework_sys::keychain_item::{
 #[link(name = "Security", kind = "framework")]
 extern "C" {
     static kSecMatchLimitOne: core_foundation::string::CFStringRef;
+    static kSecUseAuthenticationUI: core_foundation::string::CFStringRef;
+    static kSecUseAuthenticationUISkip: core_foundation::string::CFStringRef;
     static kSecUseDataProtectionKeychain: core_foundation::string::CFStringRef;
     static kSecAttrAccessible: core_foundation::string::CFStringRef;
     static kSecAttrAccessibleWhenUnlockedThisDeviceOnly: core_foundation::string::CFStringRef;
@@ -329,6 +331,59 @@ pub fn profile_key() -> Option<[u8; 32]> {
     }
     eprintln!("keychain: created this profile's SafeCrypt key");
     Some(key)
+}
+
+/// What `profile_key_state` found, without creating anything.
+#[derive(PartialEq)]
+pub enum ProfileKeyState {
+    Present,
+    /// Nothing stored yet - the state of a machine with no vaults.
+    Absent,
+    /// The keychain could not be asked at all.
+    Unreachable,
+}
+
+/// Whether the profile key exists, asked without creating one and without any
+/// possibility of a prompt.
+///
+/// `profile_key` creates the key when it is missing, which is right for the
+/// code paths that are about to wrap something and wrong for anything merely
+/// reporting. `doctor` called it and hung for nearly two hours on a CI runner:
+/// unsigned, so the data-protection keychain was refused, then the file-based
+/// fallback tried to *write* an item to a locked login keychain and waited on
+/// a dialog no one was there to answer.
+///
+/// So this reads only, and suppresses UI outright: with
+/// kSecUseAuthenticationUISkip there is no prompt to wait on, and the worst
+/// case is an answer of "cannot tell" returned immediately.
+pub fn profile_key_state() -> ProfileKeyState {
+    fn exists(store: Store) -> Result<bool, i32> {
+        let mut query = identity(PROFILE_KEY_ACCOUNT, store);
+        query.push((
+            cfstr(unsafe { kSecUseAuthenticationUI }),
+            cfstr(unsafe { kSecUseAuthenticationUISkip }).as_CFType(),
+        ));
+        let dict = CFDictionary::from_CFType_pairs(&query);
+        let status = unsafe { SecItemCopyMatching(dict.as_concrete_TypeRef(), std::ptr::null_mut()) };
+        match status {
+            s if s == errSecSuccess => Ok(true),
+            s if s == errSecItemNotFound => Ok(false),
+            s => Err(s),
+        }
+    }
+
+    match exists(Store::DataProtection) {
+        Ok(true) => ProfileKeyState::Present,
+        Ok(false) => ProfileKeyState::Absent,
+        // Unsigned build: the modern keychain is closed to it, so ask the one
+        // it can reach before giving up.
+        Err(status) if unentitled(status) => match exists(Store::FileBased) {
+            Ok(true) => ProfileKeyState::Present,
+            Ok(false) => ProfileKeyState::Absent,
+            Err(_) => ProfileKeyState::Unreachable,
+        },
+        Err(_) => ProfileKeyState::Unreachable,
+    }
 }
 
 /// Reads a secret stored by an older version under its own keychain item.

@@ -1798,12 +1798,24 @@ fn macos_checks(exe_dir: &Path) -> u32 {
 
     // Everything secret is wrapped with this one key. Without it, a vault whose
     // on-disk key files have been purged cannot be opened at all.
-    if crate::safeconsole::keychain::profile_key().is_some() {
-        println!("[OK]      profile key available in the keychain");
-    } else {
-        issues += 1;
-        println!("[FAIL]    the profile key could not be read — vault key material cannot be unwrapped");
-        println!("          an ad-hoc build cannot reach the data-protection keychain; use a signed build");
+    // Asked, never created. doctor reports; it does not change the machine it
+    // is reporting on - and the creating version of this call hung for nearly
+    // two hours on a headless runner waiting for a keychain dialog.
+    use crate::safeconsole::keychain::ProfileKeyState;
+    match crate::safeconsole::keychain::profile_key_state() {
+        ProfileKeyState::Present => {
+            println!("[OK]      profile key present in the keychain");
+        }
+        ProfileKeyState::Absent => {
+            // Not a fault. A machine with no vaults has no key yet, and the
+            // first vault writes one.
+            println!("[INFO]    no profile key yet — written with the first vault");
+        }
+        ProfileKeyState::Unreachable => {
+            issues += 1;
+            println!("[FAIL]    the keychain could not be read — vault key material cannot be unwrapped");
+            println!("          an ad-hoc build cannot reach the data-protection keychain; use a signed build");
+        }
     }
 
     // A vault the registry calls mounted that is not mounted means an engine

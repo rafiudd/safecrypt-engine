@@ -25,6 +25,9 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # A hang should cost minutes, not hours. doctor once waited on a
+    # keychain dialog for 1h56m on a runner before the job was cancelled.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
